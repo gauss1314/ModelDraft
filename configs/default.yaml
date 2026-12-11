@@ -1,0 +1,122 @@
+# 真实数据的推荐起点配置。标了"占位"的字段名、指标、日期都需要换成你们自己的，
+# 说明见 docs/02_数据接口说明.md。先用 20 万用户抽样跑通，再上全量。
+
+seed: 42
+
+paths:
+  daily: data/real/daily/part-*.parquet  # 占位：日级明细表，支持通配符
+  wide: data/real/wide.parquet            # 占位：现有 GBDT 宽表
+  labels: data/real/labels.parquet        # 占位：离网标签表
+  output_dir: outputs/real                 # 序列缓存、权重、指标都写在这里
+
+data:
+  start_date: "2026-01-01"
+  num_days: 304
+  columns:
+    user_id: user_id     # 占位
+    date: stat_date      # 占位
+    cutoff: cutoff_date  # 占位
+    label: churn         # 占位
+  # 占位：换成你们的日级指标，建议 20～50 个
+  metrics: [call_out_min, call_in_min, call_cnt, data_mb, sms_cnt, recharge_amt, complaint_cnt, cell_cnt]
+  wide_categorical: []   # 占位：宽表里的类别特征列名
+  wide_group_patterns: []   # 占位：字段分组正则，第一个捕获组相同的字段合成一个 token，
+                            # 例如 "^(.+)_w\\d{2}$" 把同一指标的 16 周合成一个；[] 表示每个字段一个 token
+
+time:
+  seq_len: 112
+  label_gap: 0
+  label_window: 30
+  train_cutoffs: ["2026-06-01", "2026-07-01"]   # 占位：日期按你们的数据改
+  val_cutoff: "2026-08-01"
+  test_cutoff: "2026-09-01"
+
+model:
+  # 主模型是 transformer：同时读宽表字段和日级序列（端到端）。gru / cnn 只能做纯序列对照。
+  type: transformer        # transformer | gru | cnn
+  d_model: 128
+  n_layers: 4
+  n_heads: 4
+  ff_mult: 4
+  dropout: 0.1
+  pooling: cls_mean        # cls | mean | cls_mean
+  wide_bins: 16            # 宽表数值字段分段线性编码的分位段数
+
+train:
+  device: auto             # auto | cpu | cuda
+  amp: true                # 仅 cuda 下生效，bf16 混合精度
+  num_threads: 8           # CPU 线程数
+
+pretrain:
+  end_date: null           # null 表示等于 time.val_cutoff
+  cutoff_stride: 7
+  min_observed_days: 14
+  max_users: 200000        # 先抽 20 万用户跑通，null 表示全部
+  holdout_frac: 0.02
+  epochs: 10
+  max_samples_per_epoch: 2000000
+  batch_size: 512
+  lr: 1.0e-3
+  weight_decay: 0.01
+  warmup_frac: 0.05
+  grad_clip: 1.0
+  tasks:
+    mask: 1.0              # 任务权重，设为 0 关闭该任务
+    forecast: 1.0
+  mask:
+    ratio: 0.2
+    span_min: 3
+    span_max: 7
+    n_bins: 16
+  forecast:
+    horizon: 28
+    zero_metrics: [call_out_min, data_mb]
+    positive_metrics: [recharge_amt]
+  log_every: 200
+  joint:                   # 阶段 B：宽表 + 序列联合预训练，在 pretrain_end 之前的宽表快照上做，不用标签
+    epochs: 5                # 0 表示跳过
+    max_samples_per_epoch: null
+    field_mask_ratio: 0.2  # 宽表字段的掩码比例
+    tasks:
+      mask: 1.0
+      wide_mask: 1.0
+      forecast: 1.0
+
+finetune:
+  epochs: 10
+  batch_size: 512
+  lr: 1.0e-3
+  encoder_lr_mult: 0.2      # 预训练过的参数用 lr × 这个倍数，可在 0.1～0.5 之间调
+  weight_decay: 0.01
+  head_hidden: 128
+  head_dropout: 0.2
+  pos_weight: null         # null 表示不加权；也可以填数字
+  oof_folds: 1             # 主实验用 1；融合诊断会自动改成 diagnostics.oof_folds
+  patience: 3
+  select_metric: pr_auc
+
+probe:
+  C: 1.0
+  max_iter: 2000
+
+gbdt:                      # GBDT 基线（只用宽表），也用于融合诊断
+  lgb_params:
+    objective: binary
+    learning_rate: 0.05
+    num_leaves: 63
+    min_child_samples: 50
+    feature_fraction: 0.8
+    bagging_fraction: 0.8
+    bagging_freq: 1
+    lambda_l2: 1.0
+    verbose: -1
+  num_boost_round: 2000
+  early_stopping_rounds: 100
+
+diagnostics:               # 可选的融合诊断（scripts/gbdt_fusion_diagnostic.py）
+  oof_folds: 3
+  embed_pca_dim: 32
+
+eval:
+  topk: [0.01, 0.05, 0.10]
+  primary: precision@5%

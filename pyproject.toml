@@ -1,0 +1,13 @@
+[build-system]
+requires = ["setuptools>=64"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "churnseq"
+version = "0.1.0"
+description = "电信离网预测：日级行为序列的自监督预训练骨架"
+requires-python = ">=3.9"
+dependencies = ["torch>=2.1", "numpy", "pandas", "pyarrow", "scikit-learn", "lightgbm", "pyyaml"]
+
+[tool.setuptools.packages.find]
+where = ["src"]
