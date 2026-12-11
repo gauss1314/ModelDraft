@@ -4,6 +4,7 @@
 
 - 设计文档：[docs/01_设计文档.md](docs/01_设计文档.md)（为什么这样做、时间切分防泄露、模型、预训练任务、评估口径、实验计划）
 - 数据接口：[docs/02_数据接口说明.md](docs/02_数据接口说明.md)（三张输入表的格式、要替换的占位字段名、产物）
+- 公开数据集验证：[docs/03_公开数据集验证.md](docs/03_公开数据集验证.md)（Yambda-50M、VK-LSVD 1%，类离网标签的定义和局限）
 
 代码是骨架：整个流程能在合成数据上从头跑到尾，接入真实数据只需要按数据接口准备三张表、改配置。
 
@@ -52,6 +53,15 @@ N_USERS=5000 bash scripts/run_all.sh         # 用户少一点，更快
 
 4 核 CPU 上全流程约 21 分钟（含诊断）。冒烟测试（几百个用户，约半分钟）：`pytest -q tests/`。
 
+## 公开数据集验证
+
+```bash
+python scripts/prepare_yambda.py  && bash scripts/run_all.sh configs/yambda50m.yaml
+python scripts/prepare_vklsvd.py  && bash scripts/run_all.sh configs/vklsvd_ur001.yaml
+```
+
+两个脚本会从 Hugging Face 下载公开文件、构造类离网标签、转成三张表并生成配置。详见 [docs/03_公开数据集验证.md](docs/03_公开数据集验证.md)。
+
 ## 分步运行
 
 所有脚本都接受 `--config <配置>` 和 `--set key=value ...` 覆盖配置项，例如 `--set model.n_layers=2 pretrain.epochs=1`。
@@ -92,6 +102,7 @@ src/churnseq/
   data/
     timeline.py           时间轴、切点、防泄露校验
     synthetic.py          合成数据生成
+    public.py             公开数据集（Yambda、VK-LSVD）转换和类离网标签
     build_cache.py        日级明细表 → memmap 序列缓存
     preprocess.py         日级指标标准化、分桶
     wide.py               宽表读取、分位数编码、字段分组
