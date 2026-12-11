@@ -28,11 +28,16 @@ SEQ_LEN, WINDOW, LOOKBACK, MIN_TENURE = 112, 30, 28, 30
 
 
 def aggregate(path: Path) -> pd.DataFrame:
-    """事件 -> 用户 × 天的指标。timestamp 单位是 5 秒。"""
+    """事件 -> 用户 × 天的指标。
+
+    timestamp 的取值已经是秒（只是按 5 秒取整，取值都是 5 的倍数），不要再乘 5。
+    数据集说明页写的是"binned into 5s units"，容易误读成"单位是 5 秒"；
+    50M 版本的最大值约 2600 万，按秒算约 301 天，乘 5 会变成约 1505 天（4 年多），不合理。
+    """
     cols = ["uid", "item_id", "timestamp", "is_organic", "event_type", "played_ratio_pct", "track_length_seconds"]
     t = pq.read_table(path, columns=cols).to_pandas()
     log(f"读取 {len(t):,} 条事件，用户 {t['uid'].nunique():,}")
-    t["day"] = (t["timestamp"].astype(np.int64) * 5 // 86400).astype(np.int32)
+    t["day"] = (t["timestamp"].astype(np.int64) // 86400).astype(np.int32)
     et = t["event_type"].astype(str)
     lis = et == "listen"
     ratio = t["played_ratio_pct"].astype("float32").fillna(0)
