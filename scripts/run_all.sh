@@ -28,7 +28,10 @@ fi
 "$PY" scripts/finetune.py --config "$CONFIG" --inputs seq      --init pretrained
 "$PY" scripts/finetune.py --config "$CONFIG" --inputs wide     --init scratch
 
-# 5. 可选诊断
+# 5. 测试集上与 GBDT 的配对 bootstrap 比较（P@5% 等差值的 95% 区间）
+"$PY" scripts/compare_bootstrap.py --config "$CONFIG"
+
+# 6. 可选诊断
 if [[ "${RUN_DIAGNOSTICS:-0}" == "1" ]]; then
   "$PY" scripts/gbdt_fusion_diagnostic.py --config "$CONFIG"
 fi

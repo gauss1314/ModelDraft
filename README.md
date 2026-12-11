@@ -62,6 +62,8 @@ python scripts/prepare_vklsvd.py  && bash scripts/run_all.sh configs/vklsvd_ur00
 
 两个脚本会从 Hugging Face 下载公开文件、构造类离网标签、转成三张表并生成配置。详见 [docs/03_公开数据集验证.md](docs/03_公开数据集验证.md)。
 
+结果（2026-12-11，CPU 小模型，单个随机种子）：两个数据集上端到端 Transformer 都没有在前 5% 命中率上打败 GBDT（Yambda：GBDT 0.318，端到端预训练 0.305；VK：GBDT 0.260，端到端预训练 0.264，差距都在噪声以内）；VK 上端到端的 AUC 和 PR-AUC 小幅、稳定地更好，预训练在两个数据集上都有帮助。完整表格、bootstrap 区间和局限见 docs/03 第 6 节，原始指标在 `results/`。
+
 ## 分步运行
 
 所有脚本都接受 `--config <配置>` 和 `--set key=value ...` 覆盖配置项，例如 `--set model.n_layers=2 pretrain.epochs=1`。
@@ -96,6 +98,8 @@ configs/
 docs/
   01_设计文档.md
   02_数据接口说明.md
+  03_公开数据集验证.md
+results/                  公开数据集上的实验结果（report.md 和各实验指标）
 scripts/                  每一步一个入口脚本，run_all.sh 串起来
 src/churnseq/
   config.py utils.py

@@ -1,0 +1,128 @@
+# 由 scripts/prepare_vklsvd.py 生成：VK-LSVD 1% 随机用户，时间步 = 周（时间轴上每步记为一天）。
+# 类离网标签 = 截止周后 4 周无任何曝光。模型和训练参数沿用 synthetic_cpu.yaml。
+seed: 42
+paths:
+  daily: data/vklsvd_ur001/daily.parquet
+  wide: data/vklsvd_ur001/wide.parquet
+  labels: data/vklsvd_ur001/labels.parquet
+  output_dir: outputs/vklsvd_ur001
+data:
+  start_date: '2026-01-05'
+  num_days: 26
+  columns:
+    user_id: user_id
+    date: stat_date
+    cutoff: cutoff_date
+    label: churn
+  metrics:
+  - views
+  - watch_min
+  - long_views
+  - likes
+  - dislikes
+  - shares
+  - bookmarks
+  - author_clicks
+  - comment_opens
+  wide_categorical:
+  - gender
+  - geo
+  wide_group_patterns:
+  - ^(views|watch_min|long_views|likes|dislikes|shares|bookmarks|author_clicks|comment_opens)_(b\d{2}|mean|ratio_recent)$
+  time_unit: week
+time:
+  seq_len: 12
+  label_gap: 0
+  label_window: 4
+  train_cutoffs:
+  - '2026-01-17'
+  - '2026-01-18'
+  - '2026-01-19'
+  val_cutoff: '2026-01-23'
+  test_cutoff: '2026-01-27'
+model:
+  type: transformer
+  d_model: 64
+  n_layers: 2
+  n_heads: 4
+  ff_mult: 4
+  dropout: 0.0
+  pooling: cls_mean
+  wide_bins: 16
+train:
+  device: auto
+  amp: false
+  num_threads: 4
+pretrain:
+  end_date: null
+  cutoff_stride: 1
+  min_observed_days: 3
+  max_users: null
+  holdout_frac: 0.02
+  epochs: 2
+  max_samples_per_epoch: 60000
+  batch_size: 256
+  lr: 0.001
+  weight_decay: 0.01
+  warmup_frac: 0.05
+  grad_clip: 1.0
+  tasks:
+    mask: 1.0
+    forecast: 1.0
+  mask:
+    ratio: 0.2
+    span_min: 1
+    span_max: 3
+    n_bins: 16
+  forecast:
+    horizon: 4
+    zero_metrics:
+    - views
+    positive_metrics:
+    - likes
+  log_every: 50
+  joint:
+    epochs: 2
+    max_samples_per_epoch: null
+    field_mask_ratio: 0.2
+    tasks:
+      mask: 1.0
+      wide_mask: 1.0
+      forecast: 1.0
+finetune:
+  epochs: 4
+  batch_size: 256
+  lr: 0.001
+  encoder_lr_mult: 0.5
+  weight_decay: 0.01
+  head_hidden: 64
+  head_dropout: 0.2
+  pos_weight: null
+  oof_folds: 1
+  patience: 2
+  select_metric: pr_auc
+probe:
+  C: 1.0
+  max_iter: 2000
+gbdt:
+  lgb_params:
+    objective: binary
+    learning_rate: 0.05
+    num_leaves: 63
+    min_child_samples: 50
+    feature_fraction: 0.8
+    bagging_fraction: 0.8
+    bagging_freq: 1
+    lambda_l2: 1.0
+    verbose: -1
+  num_boost_round: 2000
+  early_stopping_rounds: 100
+diagnostics:
+  oof_folds: 3
+  embed_pca_dim: 32
+eval:
+  topk:
+  - 0.01
+  - 0.05
+  - 0.1
+  primary: precision@5%

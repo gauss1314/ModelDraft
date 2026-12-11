@@ -1,0 +1,127 @@
+# 由 scripts/prepare_yambda.py 生成：Yambda-50M，类离网标签 = 截止日后 30 天无任何行为。
+# 模型和训练参数沿用 synthetic_cpu.yaml（CPU 小模型）。
+seed: 42
+paths:
+  daily: data/yambda50m/daily.parquet
+  wide: data/yambda50m/wide.parquet
+  labels: data/yambda50m/labels.parquet
+  output_dir: outputs/yambda50m
+data:
+  start_date: '2026-01-01'
+  num_days: 301
+  columns:
+    user_id: user_id
+    date: stat_date
+    cutoff: cutoff_date
+    label: churn
+  metrics:
+  - listen_cnt
+  - listen_min
+  - full_listen_cnt
+  - skip_cnt
+  - organic_listen_cnt
+  - distinct_tracks
+  - like_cnt
+  - dislike_cnt
+  - unlike_cnt
+  - undislike_cnt
+  wide_categorical: []
+  wide_group_patterns:
+  - ^(listen_cnt|listen_min|full_listen_cnt|skip_cnt|organic_listen_cnt|distinct_tracks|like_cnt|dislike_cnt|unlike_cnt|undislike_cnt)_(b\d{2}|mean|ratio_recent)$
+  time_unit: day
+time:
+  seq_len: 112
+  label_gap: 0
+  label_window: 30
+  train_cutoffs:
+  - '2026-05-17'
+  - '2026-06-16'
+  - '2026-07-16'
+  val_cutoff: '2026-08-15'
+  test_cutoff: '2026-09-14'
+model:
+  type: transformer
+  d_model: 64
+  n_layers: 2
+  n_heads: 4
+  ff_mult: 4
+  dropout: 0.0
+  pooling: cls_mean
+  wide_bins: 16
+train:
+  device: auto
+  amp: false
+  num_threads: 4
+pretrain:
+  end_date: null
+  cutoff_stride: 7
+  min_observed_days: 14
+  max_users: null
+  holdout_frac: 0.02
+  epochs: 2
+  max_samples_per_epoch: 60000
+  batch_size: 256
+  lr: 0.001
+  weight_decay: 0.01
+  warmup_frac: 0.05
+  grad_clip: 1.0
+  tasks:
+    mask: 1.0
+    forecast: 1.0
+  mask:
+    ratio: 0.2
+    span_min: 3
+    span_max: 7
+    n_bins: 16
+  forecast:
+    horizon: 28
+    zero_metrics:
+    - listen_cnt
+    positive_metrics:
+    - like_cnt
+  log_every: 50
+  joint:
+    epochs: 2
+    max_samples_per_epoch: null
+    field_mask_ratio: 0.2
+    tasks:
+      mask: 1.0
+      wide_mask: 1.0
+      forecast: 1.0
+finetune:
+  epochs: 4
+  batch_size: 256
+  lr: 0.001
+  encoder_lr_mult: 0.5
+  weight_decay: 0.01
+  head_hidden: 64
+  head_dropout: 0.2
+  pos_weight: null
+  oof_folds: 1
+  patience: 2
+  select_metric: pr_auc
+probe:
+  C: 1.0
+  max_iter: 2000
+gbdt:
+  lgb_params:
+    objective: binary
+    learning_rate: 0.05
+    num_leaves: 63
+    min_child_samples: 50
+    feature_fraction: 0.8
+    bagging_fraction: 0.8
+    bagging_freq: 1
+    lambda_l2: 1.0
+    verbose: -1
+  num_boost_round: 2000
+  early_stopping_rounds: 100
+diagnostics:
+  oof_folds: 3
+  embed_pca_dim: 32
+eval:
+  topk:
+  - 0.01
+  - 0.05
+  - 0.1
+  primary: precision@5%

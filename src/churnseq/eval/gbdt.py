@@ -40,9 +40,13 @@ def fit_and_eval(cfg, base: pd.DataFrame, cols: list[str], tag: str, name: str) 
     tr, va, te = (base[base["split"] == s] for s in ["train", "val", "test"])
     model = train_gbdt(cfg, tr[cols], tr["label"], va[cols], va["label"])
     res = {"name": name, "tag": tag, "n_features": len(cols), "best_iteration": model.best_iteration}
+    scores = []
     for s, part in [("val", va), ("test", te)]:
         p = model.predict(part[cols], num_iteration=model.best_iteration)
         res[s] = churn_metrics(part["label"].to_numpy(), p, cfg.eval.topk)
+        scores.append(part[["split", "user_id", "cutoff", "label"]].assign(score=p))
+    sdir = output_dir(cfg, f"gbdt_{tag}")
+    pd.concat(scores, ignore_index=True).to_parquet(sdir / "scores.parquet", index=False)
     gain = pd.Series(model.feature_importance("gain"), index=cols)
     seq = [c for c in cols if c.startswith("seq_")]
     res["seq_gain_share"] = float(gain[seq].sum() / gain.sum()) if seq else None
