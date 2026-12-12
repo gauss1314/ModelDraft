@@ -1,7 +1,8 @@
-"""下载 Yambda-50M（yandex/yambda，Apache 2.0），构造类离网标签，转成三张表并生成配置。
+"""下载 Yambda-50M 或 Yambda-500M（yandex/yambda，Apache 2.0），构造类离网标签，转成三张表并生成配置。
 
-用法：python scripts/prepare_yambda.py [--raw-dir data/raw] [--out-dir data/yambda50m]
-产物：<out-dir>/{daily,wide,labels}.parquet 和 configs/yambda50m.yaml。
+用法：python scripts/prepare_yambda.py [--size 50m|500m] [--raw-dir data/raw/yambda] [--out-dir data/yambda<size>]
+产物：<out-dir>/{daily,wide,labels}.parquet 和 configs/yambda<size>.yaml。
+500M 版本有 4.8 亿条事件，按行组分批读取（文件按 uid 排序），内存约 15 GB 的机器也能转。
 标签定义和时间切分见 docs/03_公开数据集验证.md。
 """
 
@@ -20,23 +21,54 @@ from churnseq.data.public import daily_table, dense_from_long, group_pattern, hf
 from churnseq.utils import log
 
 REPO = "yandex/yambda"
-FILE = "flat/50m/multi_event.parquet"
+FILES = {"50m": "flat/50m/multi_event.parquet", "500m": "flat/500m/multi_event.parquet"}
 START = dt.date(2026, 1, 1)      # 原始时间戳是匿名化的相对时间，这里只是把第 0 天对齐到一个日期
 METRICS = ["listen_cnt", "listen_min", "full_listen_cnt", "skip_cnt", "organic_listen_cnt",
            "distinct_tracks", "like_cnt", "dislike_cnt", "unlike_cnt", "undislike_cnt"]
 SEQ_LEN, WINDOW, LOOKBACK, MIN_TENURE = 112, 30, 28, 30
 
 
-def aggregate(path: Path) -> pd.DataFrame:
-    """事件 -> 用户 × 天的指标。
+def aggregate(path: Path, row_groups_per_batch: int = 40) -> pd.DataFrame:
+    """事件 -> 用户 × 天的指标。按行组分批读取，每批末尾那个用户的事件留到下一批，保证每个用户整段聚合
+    （文件按 uid 排序；若不是，退回整表读取）。
 
     timestamp 的取值已经是秒（只是按 5 秒取整，取值都是 5 的倍数），不要再乘 5。
     数据集说明页写的是"binned into 5s units"，容易误读成"单位是 5 秒"；
     50M 版本的最大值约 2600 万，按秒算约 301 天，乘 5 会变成约 1505 天（4 年多），不合理。
     """
     cols = ["uid", "item_id", "timestamp", "is_organic", "event_type", "played_ratio_pct", "track_length_seconds"]
-    t = pq.read_table(path, columns=cols).to_pandas()
-    log(f"读取 {len(t):,} 条事件，用户 {t['uid'].nunique():,}")
+    f = pq.ParquetFile(path)
+    n_rg = f.metadata.num_row_groups
+    uid_col = f.schema_arrow.get_field_index("uid")
+    stats = [f.metadata.row_group(i).column(uid_col).statistics for i in range(n_rg)]
+    is_sorted = all(s is not None for s in stats) and all(stats[i].max <= stats[i + 1].min for i in range(n_rg - 1))
+    if not is_sorted:
+        log("文件没有按 uid 排序，整表读取")
+        t = pq.read_table(path, columns=cols).to_pandas()
+        log(f"读取 {len(t):,} 条事件，用户 {t['uid'].nunique():,}")
+        return _aggregate_frame(t)
+    parts, carry, n_events = [], None, 0
+    for start in range(0, n_rg, row_groups_per_batch):
+        rgs = list(range(start, min(start + row_groups_per_batch, n_rg)))
+        t = f.read_row_groups(rgs, columns=cols).to_pandas()
+        n_events += len(t)
+        if carry is not None:
+            t = pd.concat([carry, t], ignore_index=True)
+        if rgs[-1] < n_rg - 1:
+            last_uid = t["uid"].iloc[-1]
+            carry, t = t[t["uid"] == last_uid], t[t["uid"] != last_uid]
+        else:
+            carry = None
+        parts.append(_aggregate_frame(t))
+        log(f"  行组 {rgs[-1] + 1}/{n_rg}：累计 {n_events:,} 条事件")
+    agg = pd.concat(parts, ignore_index=True)
+    log(f"读取 {n_events:,} 条事件，用户 {agg['uid'].nunique():,}")
+    return agg
+
+
+def _aggregate_frame(t: pd.DataFrame) -> pd.DataFrame:
+    """一批完整用户的事件 -> 用户 × 天的指标。"""
+    t = t.copy()
     t["day"] = (t["timestamp"].astype(np.int64) // 86400).astype(np.int32)
     et = t["event_type"].astype(str)
     lis = et == "listen"
@@ -71,19 +103,19 @@ def split_cutoffs(T: int, n_train: int):
     return train, val, test
 
 
-def write_config(out_dir: Path, T: int, train, val, test):
+def write_config(out_dir: Path, T: int, train, val, test, size: str):
     base = yaml.safe_load(open(ROOT / "configs" / "synthetic_cpu.yaml", encoding="utf-8"))
     d = lambda i: str(START + dt.timedelta(days=int(i)))  # noqa: E731
     base["paths"] = {k: str(out_dir / f"{k}.parquet") for k in ["daily", "wide", "labels"]}
-    base["paths"]["output_dir"] = "outputs/yambda50m"
+    base["paths"]["output_dir"] = f"outputs/yambda{size}"
     base["data"].update({"start_date": str(START), "num_days": int(T), "time_unit": "day", "metrics": METRICS,
                          "wide_categorical": [], "wide_group_patterns": [group_pattern(METRICS)]})
     base["time"].update({"seq_len": SEQ_LEN, "label_gap": 0, "label_window": WINDOW,
                          "train_cutoffs": [d(c) for c in train], "val_cutoff": d(val), "test_cutoff": d(test)})
     base["pretrain"]["forecast"].update({"zero_metrics": ["listen_cnt"], "positive_metrics": ["like_cnt"]})
-    path = ROOT / "configs" / "yambda50m.yaml"
+    path = ROOT / "configs" / f"yambda{size}.yaml"
     with open(path, "w", encoding="utf-8") as f:
-        f.write("# 由 scripts/prepare_yambda.py 生成：Yambda-50M，类离网标签 = 截止日后 30 天无任何行为。\n"
+        f.write(f"# 由 scripts/prepare_yambda.py 生成：Yambda-{size.upper()}，类离网标签 = 截止日后 30 天无任何行为。\n"
                 "# 模型和训练参数沿用 synthetic_cpu.yaml（CPU 小模型）。\n")
         yaml.safe_dump(base, f, allow_unicode=True, sort_keys=False)
     log(f"配置 -> {path}")
@@ -91,16 +123,17 @@ def write_config(out_dir: Path, T: int, train, val, test):
 
 def main():
     p = argparse.ArgumentParser(description=__doc__)
+    p.add_argument("--size", choices=sorted(FILES), default="50m", help="50m：1 万用户；500m：10 万用户")
     p.add_argument("--raw-dir", default="data/raw/yambda")
-    p.add_argument("--out-dir", default="data/yambda50m")
+    p.add_argument("--out-dir", default=None, help="默认 data/yambda<size>")
     p.add_argument("--raw-file", default=None, help="已下载的 multi_event.parquet，给出则不下载")
     p.add_argument("--n-train-cutoffs", type=int, default=12,
-                   help="训练切点个数上限（每 30 天一个，历史不足 112 天的自动去掉）。50M 版本约 301 天，截断标签窗口后实际得到 3 个")
+                   help="训练切点个数上限（每 30 天一个，历史不足 112 天的自动去掉）。两个版本都约 301 天，截断标签窗口后 50M 实际得到 3 个")
     p.add_argument("--no-trim-end", action="store_true",
                    help="不按用户最后一次行为的最早一天截断标签窗口（会让最后一个切点的类离网率变成 0）")
     a = p.parse_args()
-    raw = Path(a.raw_file) if a.raw_file else hf_download(REPO, FILE, Path(a.raw_dir))
-    out = Path(a.out_dir)
+    raw = Path(a.raw_file) if a.raw_file else hf_download(REPO, FILES[a.size], Path(a.raw_dir))
+    out = Path(a.out_dir or f"data/yambda{a.size}")
     out.mkdir(parents=True, exist_ok=True)
 
     agg = aggregate(raw)
@@ -126,7 +159,7 @@ def main():
     for name, df in [("daily", daily), ("wide", wide), ("labels", labels)]:
         df.to_parquet(out / f"{name}.parquet", index=False)
         log(f"{name}: {df.shape} -> {out / name}.parquet")
-    write_config(out, T, train, val, test)
+    write_config(out, T, train, val, test, a.size)
 
 
 if __name__ == "__main__":

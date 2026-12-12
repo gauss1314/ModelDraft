@@ -57,12 +57,13 @@ N_USERS=5000 bash scripts/run_all.sh         # 用户少一点，更快
 
 ```bash
 python scripts/prepare_yambda.py  && bash scripts/run_all.sh configs/yambda50m.yaml
+python scripts/prepare_yambda.py --size 500m && bash scripts/run_all.sh configs/yambda500m.yaml
 python scripts/prepare_vklsvd.py  && bash scripts/run_all.sh configs/vklsvd_ur001.yaml
 ```
 
 两个脚本会从 Hugging Face 下载公开文件、构造类离网标签、转成三张表并生成配置。详见 [docs/03_公开数据集验证.md](docs/03_公开数据集验证.md)。
 
-结果（2026-12-11，CPU 小模型，单个随机种子）：两个数据集上端到端 Transformer 都没有在前 5% 命中率上打败 GBDT（Yambda：GBDT 0.318，端到端预训练 0.305；VK：GBDT 0.260，端到端预训练 0.264，差距都在噪声以内）；VK 上端到端的 AUC 和 PR-AUC 小幅、稳定地更好，预训练在两个数据集上都有帮助。完整表格、bootstrap 区间和局限见 docs/03 第 6 节，原始指标在 `results/`。
+结果（2026-12-11～12，CPU 小模型，单个随机种子）：Yambda-500M（10 万用户）上端到端 Transformer（从零）的前 5% 命中率比 GBDT 高 0.010（0.322 对 0.313，95% 区间 +0.001～+0.016，刚好显著）；VK 上端到端（预训练）的 AUC 和 PR-AUC 稳定地更好，前 5% 命中率打平；Yambda-50M 样本太少，分不出高下。预训练在数据少时有帮助，数据多了作用变小。完整表格、bootstrap 区间和局限见 docs/03 第 6 节，原始指标在 `results/`。
 
 ## 分步运行
 
