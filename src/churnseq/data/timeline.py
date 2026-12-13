@@ -63,6 +63,7 @@ class TimeSplit:
     test_cutoff: int
     pretrain_end: int
     pretrain_cutoffs: list[int] = field(default_factory=list)
+    allow_label_overlap: bool = False
 
     @classmethod
     def from_config(cls, cfg, tl: Timeline) -> "TimeSplit":
@@ -77,6 +78,7 @@ class TimeSplit:
             val_cutoff=tl.to_idx(t.val_cutoff),
             test_cutoff=tl.to_idx(t.test_cutoff),
             pretrain_end=tl.to_idx(pe) if pe else tl.to_idx(t.val_cutoff),
+            allow_label_overlap=bool(t.get("allow_label_overlap", False)),
         )
         stride = int(cfg.pretrain.cutoff_stride)
         last = split.pretrain_end - split.horizon
@@ -92,15 +94,27 @@ class TimeSplit:
         """按设计文档 4.2 节校验，不满足直接报错。"""
         errs = []
         L = self.seq_len
+        # allow_label_overlap：提前很久预测（label_gap 大）时数据不够把各段标签窗口排开，
+        # 只要求训练、验证的标签窗口在测试标签窗口开始前结束（不碰测试标签），允许越过验证/测试切点。
+        test_label_start = self.test_cutoff + self.label_gap
+        overlap = []
         for c in self.train_cutoffs:
             if c - L < 0:
                 errs.append(f"训练切点 {c} 之前不足 {L} 天输入")
             if self.label_end(c) > self.val_cutoff:
-                errs.append(f"训练切点 {c} 的标签窗口结束于 {self.label_end(c)}，晚于验证切点 {self.val_cutoff}")
+                overlap.append(f"训练切点 {c} 的标签窗口结束于 {self.label_end(c)}，晚于验证切点 {self.val_cutoff}")
         if self.val_cutoff - L < 0:
             errs.append("验证切点之前不足一个输入窗口")
         if self.label_end(self.val_cutoff) > self.test_cutoff:
-            errs.append(f"验证标签窗口结束于 {self.label_end(self.val_cutoff)}，晚于测试切点 {self.test_cutoff}")
+            overlap.append(f"验证标签窗口结束于 {self.label_end(self.val_cutoff)}，晚于测试切点 {self.test_cutoff}")
+        if self.allow_label_overlap:
+            for c in [*self.train_cutoffs, self.val_cutoff]:
+                if self.label_end(c) > test_label_start:
+                    errs.append(f"切点 {c} 的标签窗口结束于 {self.label_end(c)}，进入了测试标签窗口（从 {test_label_start} 开始）")
+            if overlap:
+                warnings.warn("allow_label_overlap：" + "；".join(overlap))
+        else:
+            errs.extend(overlap)
         if self.label_end(self.test_cutoff) > num_days:
             errs.append(f"测试标签窗口结束于 {self.label_end(self.test_cutoff)}，超出时间轴 {num_days} 天")
         if self.pretrain_end > self.test_cutoff:

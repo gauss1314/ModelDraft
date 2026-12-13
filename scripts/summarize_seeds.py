@@ -61,6 +61,9 @@ def main():
                 rec[f"diff_{key}"] = {"values": d.tolist(), "mean": float(d.mean()),
                                       "lo": float(d.mean() - half), "hi": float(d.mean() + half)}
                 dcells.append(f"{d.mean():+.4f}（{d.mean() - half:+.4f}，{d.mean() + half:+.4f}）")
+            elif stem != "gbdt_wide" and len(paired) == 1:
+                d1 = runs[paired[0]][stem]["test"][key] - runs[paired[0]]["gbdt_wide"]["test"][key]
+                dcells.append(f"{d1:+.4f}（单种子）")
             else:
                 dcells.append("—")
         if stem != "gbdt_wide" and "diff_precision@5%" in rec:
@@ -72,6 +75,7 @@ def main():
                      f" | {win_cell} |")
         out["models"][stem] = rec
     text = "\n".join(lines) + "\n"
+    base.mkdir(parents=True, exist_ok=True)
     (base / "seeds_summary.md").write_text(text, encoding="utf-8")
     save_json(out, base / "seeds_summary.json")
     print(text)

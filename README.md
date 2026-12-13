@@ -63,7 +63,7 @@ python scripts/prepare_vklsvd.py  && bash scripts/run_all.sh configs/vklsvd_ur00
 
 两个脚本会从 Hugging Face 下载公开文件、构造类离网标签、转成三张表并生成配置。详见 [docs/03_公开数据集验证.md](docs/03_公开数据集验证.md)。
 
-结果（2026-12-11～12，CPU 小模型）：Yambda-500M（10 万用户）上 5 个随机种子里，端到端 Transformer 的前 5% 命中率每次都高于 GBDT，平均高 0.006～0.007（0.318～0.319 对 0.312），AUC 和 PR-AUC 也稳定地更好，但大部分提升纯宽表 Transformer 也能拿到；VK 上端到端（预训练）的 AUC 和 PR-AUC 稳定地更好，前 5% 命中率打平；Yambda-50M 样本太少，分不出高下。预训练在数据少时有帮助，数据多了作用变小（Yambda-500M 上和从零打平）。VK 和 Yambda-50M 只跑了一个随机种子。完整表格、bootstrap 区间和局限见 docs/03 第 6 节，原始指标在 `results/`。
+结果（2026-12-11～12，CPU 小模型）：Yambda-500M（10 万用户）上 5 个随机种子里，端到端 Transformer 的前 5% 命中率每次都高于 GBDT，平均高 0.006～0.007（0.318～0.319 对 0.312），AUC 和 PR-AUC 也稳定地更好，但大部分提升纯宽表 Transformer 也能拿到；VK 上端到端（预训练）的 AUC 和 PR-AUC 稳定地更好，前 5% 命中率打平；Yambda-50M 样本太少，分不出高下。预训练在数据少时有帮助，数据多了作用变小（Yambda-500M 上和从零打平）。VK 和 Yambda-50M 只跑了一个随机种子。在 Yambda-500M 上换成更难的题（只看最近 7 天还活跃的用户，或提前 60 天预测）后，端到端对 GBDT 的前 5% 命中率优势反而缩到约 0.002，区间含 0。完整表格、bootstrap 区间和局限见 docs/03 第 6 节，原始指标在 `results/`。
 
 ## 分步运行
 

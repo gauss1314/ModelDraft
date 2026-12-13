@@ -69,13 +69,16 @@ def daily_table(users, X, obs, metrics, start_date: dt.date, user_col="user_id",
 
 def wide_and_labels(users, X, obs, metrics, cutoffs: list[int], *, block: int, n_blocks: int,
                     label_window: int, active_lookback: int, min_tenure: int, to_date,
-                    static: pd.DataFrame | None = None, user_col="user_id", cutoff_col="cutoff_date",
+                    label_gap: int = 0, static: pd.DataFrame | None = None, user_col="user_id", cutoff_col="cutoff_date",
                     label_col="churn"):
     """按截止日生成宽表快照和类离网标签。
 
     宽表字段（每个指标）：<指标>_b01..b{n_blocks}（最近一个块为 b01，每块 block 个时间步求和），
     <指标>_mean（各块均值），<指标>_ratio_recent（最近一块 / 其余块均值）。
     另有 active_steps（最近一块里有行为的时间步数）、steps_since_last、tenure_steps，以及 static 里的用户属性。
+    注意 steps_since_last 实际是"最后一次行为在宽表窗口里的位置"（0 = 窗口第一步，block*n_blocks-1 = 截止前一步），
+    越大越近；离截止日的天数 = block*n_blocks - 1 - steps_since_last。
+    label_gap > 0 时标签看截止日后第 label_gap 步起的 label_window 步（提前更久预测）。
     """
     first = np.where(obs.any(1), obs.argmax(1), 10**9)
     has_event = obs & (X.sum(2) > 0) if X.size else obs
@@ -105,7 +108,8 @@ def wide_and_labels(users, X, obs, metrics, cutoffs: list[int], *, block: int, n
         if static is not None:
             w = w.merge(static, on=user_col, how="left")
         wides.append(w)
-        future = has_event[idx, c:c + label_window].any(1)
+        # 标签窗口 = [c + label_gap, c + label_gap + label_window)；间隔期内的行为不影响标签
+        future = has_event[idx, c + label_gap:c + label_gap + label_window].any(1)
         labs.append(pd.DataFrame({user_col: users[idx].astype(str), cutoff_col: pd.Timestamp(to_date(c)),
                                   label_col: (~future).astype(int)}))
         log(f"  截止步 {c}（{to_date(c)}）：样本 {len(idx)}，类离网率 {(~future).mean():.4f}")
